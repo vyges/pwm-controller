@@ -1,292 +1,178 @@
-//=============================================================================
-// Module Name: pwm_apb_slave
-//=============================================================================
-// Description: APB4 slave interface for PWM controller with complete register 
-//              map implementation and protocol compliance.
+`ifndef PWM_APB_SLAVE_SV
+`define PWM_APB_SLAVE_SV
+// Copyright (c) 2025-2026 Vyges. SPDX-License-Identifier: Apache-2.0
 //
-// Features:
-// - APB4 protocol compliance
-// - Complete register map (global and channel-specific)
-// - Read/write access control
-// - Error handling and status reporting
-// - Interrupt status management
-//
-// Author: Vyges IP Development Team
-// License: Apache-2.0
-//=============================================================================
+// pwm_apb_slave: the registers (docs/PWM-Controller_design_spec.md). No wait states, 32-bit accesses.
+// An address with no register, or one that is not a multiple of four, answers with pslverr_o.
 
 module pwm_apb_slave #(
-    parameter int NUM_CHANNELS = 8,
-    parameter int FREQ_WIDTH = 24,
-    parameter int DUTY_WIDTH = 16,
-    parameter int PHASE_WIDTH = 16,
+    parameter int NUM_CHANNELS   = 8,
+    parameter int FREQ_WIDTH     = 24,
+    parameter int DUTY_WIDTH     = 16,
+    parameter int PHASE_WIDTH    = 16,
     parameter int APB_ADDR_WIDTH = 12
-)(
-    // APB interface
-    input  logic                    pclk_i,
-    input  logic                    preset_n_i,
-    input  logic                    psel_i,
-    input  logic                    penable_i,
-    input  logic                    pwrite_i,
+) (
+    input  logic                      pclk_i,
+    input  logic                      preset_n_i,
+    input  logic                      psel_i,
+    input  logic                      penable_i,
+    input  logic                      pwrite_i,
     input  logic [APB_ADDR_WIDTH-1:0] paddr_i,
-    input  logic [31:0]            pwdata_i,
-    output logic [31:0]            prdata_o,
-    output logic                   pready_o,
-    output logic                   pslverr_o,
-    
-    // Control outputs
-    output logic                   global_enable_o,
-    output logic                   pll_enable_o,
-    output logic                   sync_mode_enable_o,
-    output logic                   fault_protection_enable_o,
-    output logic [7:0]            clock_divider_o,
-    output logic [NUM_CHANNELS-1:0] channel_enable_o,
-    output logic [FREQ_WIDTH-1:0] freq_settings_o [NUM_CHANNELS],
-    output logic [DUTY_WIDTH-1:0] duty_settings_o [NUM_CHANNELS],
-    output logic [PHASE_WIDTH-1:0] phase_settings_o [NUM_CHANNELS],
-    output logic [15:0]           deadtime_settings_o [NUM_CHANNELS],
-    output logic [7:0]            pll_multiplier_o,
-    output logic [7:0]            pll_divider_o,
-    
-    // Status inputs
-    input  logic [NUM_CHANNELS-1:0] channel_status_i,
-    input  logic [NUM_CHANNELS-1:0] fault_status_i,
-    input  logic [NUM_CHANNELS-1:0] irq_status_i,
-    input  logic                   pll_locked_i
+    input  logic [31:0]               pwdata_i,
+    output logic [31:0]               prdata_o,
+    output logic                      pready_o,
+    output logic                      pslverr_o,
+
+    output logic [NUM_CHANNELS-1:0]                  enable_o,
+    output logic [NUM_CHANNELS-1:0]                  comp_en_o,
+    output logic [NUM_CHANNELS-1:0]                  inv_o,
+    output logic [NUM_CHANNELS-1:0]                  inv_n_o,
+    output logic [NUM_CHANNELS-1:0]                  cfg_changed_o,
+    output logic [NUM_CHANNELS-1:0][FREQ_WIDTH-1:0]  period_o,
+    output logic [NUM_CHANNELS-1:0][DUTY_WIDTH-1:0]  duty_o,
+    output logic [NUM_CHANNELS-1:0][PHASE_WIDTH-1:0] phase_o,
+    output logic [NUM_CHANNELS-1:0][15:0]            deadtime_o,
+    output logic [7:0]                               prescale_o,
+    output logic                                     sync_mode_o,
+    output logic [2:0]                               sync_source_o,
+    output logic                                     sync_soft_o,
+    output logic                                     fault_en_o,
+    output logic                                     fault_clear_o,
+    input  logic                                     fault_latched_i,
+    input  logic                                     fault_seen_i,
+    input  logic [NUM_CHANNELS-1:0]                  running_i,
+    input  logic                                     stop_i,
+    output logic [NUM_CHANNELS-1:0]                  irq_ch_enable_o,
+    output logic [NUM_CHANNELS-1:0]                  irq_ch_clear_o,
+    input  logic [NUM_CHANNELS-1:0]                  irq_ch_pending_i,
+    output logic                                     irq_fault_enable_o,
+    output logic                                     irq_fault_clear_o,
+    input  logic                                     irq_fault_pending_i
 );
 
-    // Register definitions
-    logic [31:0] global_ctrl_reg;
-    logic [31:0] global_status_reg;
-    logic [31:0] global_config_reg;
-    logic [31:0] clock_config_reg;
-    logic [31:0] sync_config_reg;
-    logic [31:0] fault_config_reg;
-    logic [31:0] irq_enable_reg;
-    logic [31:0] irq_status_reg;
-    
-    logic [31:0] channel_ctrl_reg [NUM_CHANNELS];
-    logic [31:0] channel_freq_reg [NUM_CHANNELS];
-    logic [31:0] channel_duty_reg [NUM_CHANNELS];
-    logic [31:0] channel_phase_reg [NUM_CHANNELS];
-    logic [31:0] channel_deadtime_reg [NUM_CHANNELS];
-    logic [31:0] channel_status_reg [NUM_CHANNELS];
-    
-    // APB state machine
-    typedef enum logic [1:0] {
-        IDLE,
-        SETUP,
-        ACCESS
-    } apb_state_t;
-    
-    apb_state_t apb_state, apb_next_state;
-    
-    // APB state machine
-    always_ff @(posedge pclk_i or negedge preset_n_i) begin
-        if (!preset_n_i) begin
-            apb_state <= IDLE;
-        end else begin
-            apb_state <= apb_next_state;
+    localparam int CH_BASE   = 'h100;
+    localparam int CH_STRIDE = 'h18;
+
+    logic [15:0]                  addr;
+    logic                         access, write, hit, global_hit;
+    logic                         global_en;
+    logic [NUM_CHANNELS-1:0]      mask, ch_en, ch_sel;
+    logic [NUM_CHANNELS-1:0][5:0] ch_word;  // one bit per channel register
+
+    logic unused_wdata;  // bits no register keeps
+    assign unused_wdata = ^pwdata_i;
+
+    assign addr      = 16'(paddr_i);
+    assign access    = psel_i && penable_i;
+    assign write     = access && pwrite_i;
+    assign pready_o  = 1'b1;
+    assign pslverr_o = access && !hit;
+
+    assign global_hit = (addr[15:5] == '0) && (addr[1:0] == 2'b00);
+    always_comb begin
+        for (int c = 0; c < NUM_CHANNELS; c++) begin
+            for (int w = 0; w < 6; w++) begin
+                ch_word[c][w] = (addr == 16'(CH_BASE + c * CH_STRIDE + w * 4));
+            end
+            ch_sel[c] = |ch_word[c];
         end
     end
-    
-    always_comb begin
-        apb_next_state = apb_state;
-        case (apb_state)
-            IDLE: begin
-                if (psel_i && !penable_i) begin
-                    apb_next_state = SETUP;
-                end
-            end
-            SETUP: begin
-                if (psel_i && penable_i) begin
-                    apb_next_state = ACCESS;
-                end else if (!psel_i) begin
-                    apb_next_state = IDLE;
-                end
-            end
-            ACCESS: begin
-                apb_next_state = IDLE;
-            end
-        endcase
-    end
-    
-    // APB control signals
-    assign pready_o = (apb_state == ACCESS);
-    assign pslverr_o = 1'b0; // No errors in this implementation
-    
-    // Register read/write logic
+    assign hit = global_hit || (|ch_sel);
+
+    // A channel runs when its bit in GLOBAL_CTRL or its own CHx_CTRL.enable is set.
+    assign enable_o = {NUM_CHANNELS{global_en}} & (mask | ch_en);
+
+    logic wr_ctrl, wr_sync, wr_fault, wr_irq_en, wr_irq;
+    assign wr_ctrl   = write && global_hit && addr[4:2] == 3'd0;
+    assign wr_sync   = write && global_hit && addr[4:2] == 3'd4;
+    assign wr_fault  = write && global_hit && addr[4:2] == 3'd5;
+    assign wr_irq_en = write && global_hit && addr[4:2] == 3'd6;
+    assign wr_irq    = write && global_hit && addr[4:2] == 3'd7;
+
+    assign sync_soft_o       = wr_sync && pwdata_i[31];
+    assign fault_clear_o     = wr_fault && pwdata_i[0];
+    assign irq_ch_clear_o    = {NUM_CHANNELS{wr_irq}} & pwdata_i[NUM_CHANNELS-1:0];
+    assign irq_fault_clear_o = wr_irq && pwdata_i[8];
+
     always_ff @(posedge pclk_i or negedge preset_n_i) begin
         if (!preset_n_i) begin
-            // Initialize registers
-            global_ctrl_reg <= 32'h0000_0000;
-            global_config_reg <= 32'h0000_0000;
-            clock_config_reg <= 32'h0000_0000;
-            sync_config_reg <= 32'h0000_0000;
-            fault_config_reg <= 32'h0000_0000;
-            irq_enable_reg <= 32'h0000_0000;
-            irq_status_reg <= 32'h0000_0000;
-            
-            for (int i = 0; i < NUM_CHANNELS; i++) begin
-                channel_ctrl_reg[i] <= 32'h0000_0000;
-                channel_freq_reg[i] <= 32'h0000_0000;
-                channel_duty_reg[i] <= 32'h8000_0000; // 50% duty cycle default
-                channel_phase_reg[i] <= 32'h0000_0000;
-                channel_deadtime_reg[i] <= 32'h0000_0000;
-            end
+            global_en          <= 1'b0;
+            sync_mode_o        <= 1'b0;
+            fault_en_o         <= 1'b0;
+            mask               <= '0;
+            prescale_o         <= '0;
+            sync_source_o      <= '0;
+            irq_ch_enable_o    <= '0;
+            irq_fault_enable_o <= 1'b0;
         end else begin
-            // Write operations
-            if (apb_state == ACCESS && pwrite_i) begin
-                case (paddr_i)
-                    // Global registers
-                    12'h000: global_ctrl_reg <= pwdata_i;
-                    12'h008: global_config_reg <= pwdata_i;
-                    12'h00C: clock_config_reg <= pwdata_i;
-                    12'h010: sync_config_reg <= pwdata_i;
-                    12'h014: fault_config_reg <= pwdata_i;
-                    12'h018: irq_enable_reg <= pwdata_i;
-                    12'h01C: irq_status_reg <= irq_status_reg & ~pwdata_i; // Write-1-to-clear
-                    
-                    // Channel registers
-                    default: begin
-                        if (paddr_i >= 12'h100 && paddr_i < 12'h100 + NUM_CHANNELS * 24) begin
-                            int channel_idx = (paddr_i - 12'h100) / 24;
-                            int reg_offset = (paddr_i - 12'h100) % 24;
-                            
-                            if (channel_idx < NUM_CHANNELS) begin
-                                case (reg_offset)
-                                    12'h000: channel_ctrl_reg[channel_idx] <= pwdata_i;
-                                    12'h004: channel_freq_reg[channel_idx] <= pwdata_i;
-                                    12'h008: channel_duty_reg[channel_idx] <= pwdata_i;
-                                    12'h00C: channel_phase_reg[channel_idx] <= pwdata_i;
-                                    12'h010: channel_deadtime_reg[channel_idx] <= pwdata_i;
-                                endcase
-                            end
-                        end
-                    end
+            if (wr_ctrl) begin
+                global_en   <= pwdata_i[31];
+                sync_mode_o <= pwdata_i[29];
+                fault_en_o  <= pwdata_i[28];
+                mask        <= pwdata_i[16 +: NUM_CHANNELS];
+                prescale_o  <= pwdata_i[7:0];
+            end
+            if (wr_sync) sync_source_o <= pwdata_i[2:0];
+            if (wr_irq_en) begin
+                irq_ch_enable_o    <= pwdata_i[NUM_CHANNELS-1:0];
+                irq_fault_enable_o <= pwdata_i[8];
+            end
+        end
+    end
+
+    for (genvar c = 0; c < NUM_CHANNELS; c++) begin : g_channel_regs
+        always_ff @(posedge pclk_i or negedge preset_n_i) begin
+            if (!preset_n_i) begin
+                ch_en[c]         <= 1'b0;
+                comp_en_o[c]     <= 1'b0;
+                inv_o[c]         <= 1'b0;
+                inv_n_o[c]       <= 1'b0;
+                period_o[c]      <= '0;
+                duty_o[c]        <= {1'b1, {(DUTY_WIDTH - 1){1'b0}}};  // 50 %
+                phase_o[c]       <= '0;
+                deadtime_o[c]    <= '0;
+                cfg_changed_o[c] <= 1'b0;
+            end else begin
+                cfg_changed_o[c] <= write && (|ch_word[c][3:1]);
+                if (write && ch_word[c][0]) begin
+                    ch_en[c]     <= pwdata_i[31];
+                    comp_en_o[c] <= pwdata_i[30];
+                    inv_n_o[c]   <= pwdata_i[25];
+                    inv_o[c]     <= pwdata_i[24];
+                end
+                if (write && ch_word[c][1]) period_o[c]   <= pwdata_i[FREQ_WIDTH-1:0];
+                if (write && ch_word[c][2]) duty_o[c]     <= pwdata_i[DUTY_WIDTH-1:0];
+                if (write && ch_word[c][3]) phase_o[c]    <= pwdata_i[PHASE_WIDTH-1:0];
+                if (write && ch_word[c][4]) deadtime_o[c] <= pwdata_i[15:0];
+            end
+        end
+    end
+
+    always_comb begin
+        prdata_o = '0;
+        if (psel_i && !pwrite_i) begin
+            if (global_hit) begin
+                unique case (addr[4:2])
+                    3'd0: prdata_o = {global_en, 1'b0, sync_mode_o, fault_en_o, 4'h0, 8'(mask), 8'h00, prescale_o};
+                    3'd1: prdata_o = {8'h00, 8'(running_i), 7'h00, fault_latched_i, |running_i, 7'h00};
+                    3'd4: prdata_o = {29'h0, sync_source_o};
+                    3'd5: prdata_o = {30'h0, fault_seen_i, fault_latched_i};
+                    3'd6: prdata_o = {23'h0, irq_fault_enable_o, 8'(irq_ch_enable_o)};
+                    3'd7: prdata_o = {23'h0, irq_fault_pending_i, 8'(irq_ch_pending_i)};
+                    default: prdata_o = '0;  // GLOBAL_CONFIG and CLOCK_CONFIG are reserved
                 endcase
             end
-            
-            // Update status registers
-            global_status_reg <= {
-                16'h0000,
-                pll_locked_i,
-                7'h00,
-                |channel_status_i,
-                7'h00
-            };
-            
-            // Update channel status registers
-            for (int i = 0; i < NUM_CHANNELS; i++) begin
-                channel_status_reg[i] <= {
-                    16'h0000,
-                    irq_status_i[i],
-                    fault_status_i[i],
-                    channel_status_i[i],
-                    13'h0000
-                };
+            for (int c = 0; c < NUM_CHANNELS; c++) begin
+                if (ch_word[c][0]) prdata_o = {ch_en[c], comp_en_o[c], 4'h0, inv_n_o[c], inv_o[c], 24'h0};
+                if (ch_word[c][1]) prdata_o = 32'(period_o[c]);
+                if (ch_word[c][2]) prdata_o = 32'(duty_o[c]);
+                if (ch_word[c][3]) prdata_o = 32'(phase_o[c]);
+                if (ch_word[c][4]) prdata_o = 32'(deadtime_o[c]);
+                if (ch_word[c][5]) prdata_o = {16'h0, irq_ch_pending_i[c], stop_i, running_i[c], 13'h0};
             end
-            
-            // Update interrupt status
-            irq_status_reg <= {
-                16'h0000,
-                |irq_status_i,
-                |fault_status_i,
-                14'h0000
-            };
         end
     end
-    
-    // Read data multiplexer
-    always_comb begin
-        prdata_o = 32'h0000_0000;
-        
-        if (apb_state == ACCESS && !pwrite_i) begin
-            case (paddr_i)
-                // Global registers
-                12'h000: prdata_o = global_ctrl_reg;
-                12'h004: prdata_o = global_status_reg;
-                12'h008: prdata_o = global_config_reg;
-                12'h00C: prdata_o = clock_config_reg;
-                12'h010: prdata_o = sync_config_reg;
-                12'h014: prdata_o = fault_config_reg;
-                12'h018: prdata_o = irq_enable_reg;
-                12'h01C: prdata_o = irq_status_reg;
-                
-                // Channel registers
-                default: begin
-                    if (paddr_i >= 12'h100 && paddr_i < 12'h100 + NUM_CHANNELS * 24) begin
-                        int channel_idx = (paddr_i - 12'h100) / 24;
-                        int reg_offset = (paddr_i - 12'h100) % 24;
-                        
-                        if (channel_idx < NUM_CHANNELS) begin
-                            case (reg_offset)
-                                12'h000: prdata_o = channel_ctrl_reg[channel_idx];
-                                12'h004: prdata_o = channel_freq_reg[channel_idx];
-                                12'h008: prdata_o = channel_duty_reg[channel_idx];
-                                12'h00C: prdata_o = channel_phase_reg[channel_idx];
-                                12'h010: prdata_o = channel_deadtime_reg[channel_idx];
-                                12'h014: prdata_o = channel_status_reg[channel_idx];
-                            endcase
-                        end
-                    end
-                end
-            endcase
-        end
-    end
-    
-    // Output assignments
-    assign global_enable_o = global_ctrl_reg[31];
-    assign pll_enable_o = global_ctrl_reg[30];
-    assign sync_mode_enable_o = global_ctrl_reg[29];
-    assign fault_protection_enable_o = global_ctrl_reg[28];
-    assign clock_divider_o = global_ctrl_reg[7:0];
-    assign channel_enable_o = global_ctrl_reg[23:16];
-    assign pll_multiplier_o = clock_config_reg[15:8];
-    assign pll_divider_o = clock_config_reg[7:0];
-    
-    // Channel settings assignments
-    always_comb begin
-        for (int i = 0; i < NUM_CHANNELS; i++) begin
-            freq_settings_o[i] = channel_freq_reg[i][FREQ_WIDTH-1:0];
-            duty_settings_o[i] = channel_duty_reg[i][DUTY_WIDTH-1:0];
-            phase_settings_o[i] = channel_phase_reg[i][PHASE_WIDTH-1:0];
-            deadtime_settings_o[i] = channel_deadtime_reg[i][15:0];
-        end
-    end
-    
-    // Assertions for APB protocol compliance
-    property apb_psel_penable_sequence;
-        @(posedge pclk_i) disable iff (!preset_n_i)
-        psel_i && !penable_i |-> ##[1:2] (psel_i && penable_i) or !psel_i;
-    endproperty
-    
-    property apb_access_complete;
-        @(posedge pclk_i) disable iff (!preset_n_i)
-        psel_i && penable_i |-> ##[1:2] pready_o;
-    endproperty
-    
-    property apb_no_glitch;
-        @(posedge pclk_i) disable iff (!preset_n_i)
-        !psel_i |-> !pready_o;
-    endproperty
-    
-    // Coverage for register access
-    covergroup apb_register_coverage @(posedge pclk_i);
-        register_access_cp: coverpoint paddr_i {
-            bins global_regs = {12'h000, 12'h004, 12'h008, 12'h00C, 12'h010, 12'h014, 12'h018, 12'h01C};
-            bins channel_regs = {[12'h100:12'h1FF]};
-            bins invalid_addr = {[12'h200:12'hFFF]};
-        }
-        
-        access_type_cp: coverpoint pwrite_i {
-            bins read = {0};
-            bins write = {1};
-        }
-        
-        cross register_access_cp, access_type_cp;
-    endgroup
-    
-    apb_register_coverage apb_cov = new();
 
-endmodule 
+endmodule
+
+`endif

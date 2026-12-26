@@ -1,21 +1,12 @@
-# Vivado project creation script for PWM Controller
-create_project pwm_controller ./pwm_controller_vivado -part xc7a35ticsg324-1L
-set_property board_part digilentinc:arty-a7-35:part0:1.0 [current_project]
-
-# Add RTL files
-add_files ../../rtl/pwm_controller.sv
-add_files ../../rtl/pwm_apb_slave.sv
-add_files ../../rtl/pwm_pll_controller.sv
-add_files ../../rtl/pwm_channel_array.sv
-add_files ../../rtl/pwm_channel.sv
-add_files ../../rtl/pwm_sync_controller.sv
-add_files ../../rtl/pwm_fault_protection.sv
-add_files ../../rtl/pwm_irq_controller.sv
-set_property file_type SystemVerilog [get_files *.sv]
-
-# Add constraints
-add_files ../../constraints/pwm_controller.xdc
-set_property file_type XDC [get_files *.xdc]
-
-# Create IP cores
-create_ip -name clk_wiz -vendor xilinx.com -library ip -version 6.0 -module_name clk_wiz_0 
+# Synthesis, placement and routing of pwm_controller by itself (out of context), Arty A7-35, 125 MHz.
+# Run from this folder: vivado -mode batch -source create_project.tcl
+set root [file normalize [file join [file dirname [info script]] ../..]]
+set f [open $root/files.f]; set names [split [string trim [read $f]] "\n"]; close $f
+foreach name $names { read_verilog -sv $root/$name }
+synth_design -top pwm_controller -part xc7a35ticsg324-1L -mode out_of_context
+create_clock -period 8 [get_ports pclk_i]
+opt_design
+place_design
+route_design
+report_utilization
+report_timing_summary -no_detailed_paths

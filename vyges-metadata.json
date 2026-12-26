@@ -2,8 +2,8 @@
   "$schema": "https://vyges.com/schema/v1/vyges-metadata.schema.json",
   "x-version": "1.0.0",
   "name": "vyges/pwm-controller",
-  "version": "1.0.0",
-  "description": "Configurable PWM controller with multiple channels and precise frequency control for motor control, power management, and signal generation applications.",
+  "version": "2.0.0",
+  "description": "Up to eight independent PWM channels behind an APB port: period, duty cycle, phase, dead time, complementary output and polarity per channel, fault shut-off, synchronisation and interrupts.",
   "license": "Apache-2.0",
   "template": "vyges-ip-template@1.0.0",
   "target": [
@@ -13,9 +13,9 @@
   "design_type": [
     "digital"
   ],
-  "maturity": "stable",
+  "maturity": "beta",
   "created": "2025-08-15T00:00:00Z",
-  "updated": "2026-12-26T08:02:52Z",
+  "updated": "2026-12-26T14:32:45Z",
   "source": {
     "type": "git",
     "url": "https://github.com/vyges/pwm-controller",
@@ -41,7 +41,7 @@
     {
       "type": "bus",
       "direction": "input",
-      "protocol": "APB4",
+      "protocol": "APB",
       "width": 32,
       "signals": [
         {
@@ -113,7 +113,7 @@
           "direction": "output",
           "type": "control",
           "width": 1,
-          "description": "APB transfer error"
+          "description": "APB transfer error: no register at this address"
         }
       ]
     },
@@ -148,14 +148,14 @@
           "direction": "input",
           "type": "control",
           "width": 1,
-          "description": "External synchronization input"
+          "description": "Common restart, rising edge, asynchronous"
         },
         {
           "name": "fault_i",
           "direction": "input",
           "type": "control",
           "width": 1,
-          "description": "External fault input"
+          "description": "High switches all outputs off, asynchronous"
         }
       ]
     },
@@ -169,14 +169,14 @@
           "direction": "output",
           "type": "control",
           "width": 1,
-          "description": "Synchronization output"
+          "description": "One-clock pulse for other controllers"
         },
         {
           "name": "fault_o",
           "direction": "output",
           "type": "control",
           "width": 1,
-          "description": "Fault status output"
+          "description": "A fault is latched"
         },
         {
           "name": "irq_o",
@@ -190,7 +190,7 @@
           "direction": "output",
           "type": "status",
           "width": 1,
-          "description": "Busy status"
+          "description": "At least one channel is running"
         }
       ]
     }
@@ -212,7 +212,7 @@
       "name": "FREQ_WIDTH",
       "type": "int",
       "default": 24,
-      "description": "Width of frequency control register",
+      "description": "Width of the period register",
       "range": {
         "min": 16,
         "max": 32
@@ -224,7 +224,7 @@
       "name": "DUTY_WIDTH",
       "type": "int",
       "default": 16,
-      "description": "Width of duty cycle control register",
+      "description": "Width of the duty cycle, a fraction of the period",
       "range": {
         "min": 12,
         "max": 20
@@ -236,7 +236,7 @@
       "name": "PHASE_WIDTH",
       "type": "int",
       "default": 16,
-      "description": "Width of phase control register",
+      "description": "Width of the phase, a fraction of the period",
       "range": {
         "min": 12,
         "max": 20
@@ -250,7 +250,7 @@
       "default": 12,
       "description": "Width of APB address bus",
       "range": {
-        "min": 8,
+        "min": 9,
         "max": 16
       },
       "units": "bits",
@@ -269,10 +269,9 @@
       "motor-control",
       "power-management",
       "multi-channel",
-      "precise-frequency",
-      "apb4",
-      "pll",
+      "apb",
       "dead-time",
+      "complementary-outputs",
       "fault-protection"
     ]
   },
@@ -282,54 +281,33 @@
     "chat": "https://github.com/vyges/pwm-controller/discussions"
   },
   "test": {
-    "coverage": true,
+    "coverage": false,
     "testbenches": [
-      "cocotb",
-      "systemverilog"
+      {
+        "name": "tb_pwm_controller",
+        "path": "tb/run.sh",
+        "framework": "systemverilog",
+        "simulators": [
+          "verilator"
+        ],
+        "description": "Every output on every clock against a model, random settings, three configurations; tb/mutants.py checks that planted faults are noticed"
+      }
     ],
     "simulators": [
-      "verilator",
-      "vcs",
-      "modelsim"
+      "verilator"
     ],
-    "status": "passing",
-    "coverage_goals": {
-      "functional": 95,
-      "code": 95,
-      "assertion": 90,
-      "branch": 90,
-      "expression": 85
-    }
+    "status": "passing"
   },
   "flows": {
     "verilator": {
       "status": "verified",
       "version": "5.0+"
     },
-    "openlane": {
-      "pdks": [
-        "sky130B",
-        "gf180mcuC"
-      ],
-      "status": "tested",
-      "clock_period": 10.0,
-      "target_frequency": 100
-    },
     "vivado": {
       "status": "verified",
-      "version": "2023.1+",
+      "version": "2025.2",
       "boards": [
-        "arty-a7-35",
-        "nexys4",
-        "zybo"
-      ]
-    },
-    "quartus": {
-      "status": "partial",
-      "version": "22.1+",
-      "boards": [
-        "de10-nano",
-        "de1-soc"
+        "arty-a7-35"
       ]
     }
   },
@@ -409,6 +387,6 @@
   "top_module": "pwm_controller",
   "dependencies": [],
   "toolRequirements": {
-    "simulation": "Verilator, through cocotb"
+    "simulation": "Verilator 5"
   }
 }

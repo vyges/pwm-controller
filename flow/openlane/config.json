@@ -1,6 +1,6 @@
 {
   "DESIGN_NAME": "pwm_controller",
-  "VERILOG_FILES": "../../rtl/pwm_controller.sv ../../rtl/pwm_apb_slave.sv ../../rtl/pwm_pll_controller.sv ../../rtl/pwm_channel_array.sv ../../rtl/pwm_channel.sv ../../rtl/pwm_sync_controller.sv ../../rtl/pwm_fault_protection.sv ../../rtl/pwm_irq_controller.sv",
+  "VERILOG_FILES": "../../rtl/pwm_apb_slave.sv ../../rtl/pwm_scaler.sv ../../rtl/pwm_channel.sv ../../rtl/pwm_sync_controller.sv ../../rtl/pwm_fault_protection.sv ../../rtl/pwm_irq_controller.sv ../../rtl/pwm_controller.sv",
   "CLOCK_PORT": "pclk_i",
   "CLOCK_PERIOD": 10.0,
   "FP_CORE_UTIL": 40,
