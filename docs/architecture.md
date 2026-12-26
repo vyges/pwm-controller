@@ -1,86 +1,79 @@
-# Architecture: Countdown Timer IP
+# Architecture: PWM Controller
 
-## Overview
+How version 2.0.0 is built inside. Ports, registers and behaviour for users are in [the design specification](PWM-Controller_design_spec.md).
 
-This document describes the internal architecture, APB interface, and design details of the `your_ip_block` 16-bit countdown timer. The module is parameterizable and supports both **periodic** and **one-shot** modes.
-
----
-
-## Block Diagram
+## Block diagram
 
 ```
-
+            +---------------+ period, duty, phase +------------+ counts  +-----------------+
+ APB <----> | pwm_apb_slave |-------------------->| pwm_scaler |-------->| pwm_channel x N |--> pwm_o
+            |   registers   | dead time, polarity, enables       |       |                 |--> pwm_n_o
+            |               |------------------------------------------->|                 |
+            +---------------+                      prescaler ---tick---->|                 |
+              ^     ^     ^                                              +-----------------+
+              |     |     |                                    restart ^  stop, ^    | period start,
+              |     |     |                                            |  gate  |    | period end
+              |     |     |   +---------------------+                  |        |    |
+ sync_i ------|-----|-----|-->| pwm_sync_controller |------------------+        |    +--> sync, irq
+              |     |     |   +---------------------+--> sync_o                 |
+              |     |     |   +----------------------+                          |
+ fault_i -----|-----|-----+-->| pwm_fault_protection |--------------------------+
+              |     |         +----------------------+--> fault_o
+              |     |         +--------------------+
+              +-----+-------->| pwm_irq_controller |--> irq_o
+                              +--------------------+
 ```
-             +--------------------+
-```
 
-clk --------->|                    |
-rst\_n ------->|  Countdown Timer   |
-psel -------->|                    |
-penable ----->|     APB Slave      |
-pwrite ------>|                    |--> irq
-paddr  ------>|                    |
-pwdata ------>|                    |
-\|                    |--> prdata
-+--------------------+
+Everything runs on `pclk_i`. `sync_i` and `fault_i` each pass two flip-flops before the logic uses them.
 
-```
+## Registers: `pwm_apb_slave`
 
----
+No wait states: a write takes effect at the end of the access phase, a read is combinational. Every address is compared in full, so an address without a register answers with an error.
+A write to the period, duty cycle or phase of a channel also marks that channel as changed.
 
-## Parameters
+## From fractions to counts: `pwm_scaler`
 
-| Parameter   | Type | Default | Description                        |
-|-------------|------|---------|------------------------------------|
-| `WIDTH`     | int  | 16      | Bit-width of the countdown value   |
-| `ONE_SHOT`  | bit  | 0       | 1 = one-shot mode, 0 = periodic     |
+Duty cycle and phase are fractions of the period, the channels compare counts. One serial multiplier serves all channels:
 
----
+1. It takes the lowest-numbered changed channel and copies its three settings.
+2. It adds and halves, one bit of the fraction a clock, for duty cycle and phase side by side. The bits dropped on the way cannot change the result, which is the exact product rounded down.
+3. It hands period, high time and phase offset to the channel together.
 
-## APB Interface
+A write during the calculation marks the channel again, so the last value always wins. A duty cycle of all ones gives the whole period.
+With the default widths a channel takes about 20 clocks. Channels start only when no calculation is waiting, so channels enabled together start together.
 
-| Signal     | Direction | Width  | Description                        |
-|------------|-----------|--------|------------------------------------|
-| `psel`     | input     | 1      | APB select                         |
-| `penable`  | input     | 1      | APB enable                         |
-| `pwrite`   | input     | 1      | APB write enable                   |
-| `paddr`    | input     | 16     | APB address                        |
-| `pwdata`   | input     | 32     | Write data                         |
-| `prdata`   | output    | 32     | Read data                          |
-| `pready`   | output    | 1      | Ready handshake                    |
-| `irq`      | output    | 1      | Interrupt when count reaches zero |
+## Counting: `pwm_channel`
 
----
+- **Two sets of values.** The scaler writes the waiting set; the channel copies period and high time from it at the end of a period, at a start and at a restart. No period is a mix of old and new.
+- **Counter.** Counts from 0 to period - 1, one step for each tick of the common prescaler. The output is wanted high while the count is below the high time.
+- **Phase.** A start or restart sets the counter to period - offset instead of 0, so the channel runs as if it had been delayed by the offset all along.
+- **Dead time.** One counter, reloaded while either output is on, running down while both are off. An output may go on only when it has run out. Going off never waits.
+  "High wanted" and "low wanted" exclude each other, so the two outputs cannot be on in the same clock, whatever the settings do.
+- **Output.** Flip-flop, then the fault gate, then polarity.
 
-## Registers
+## Synchronisation: `pwm_sync_controller`
 
-| Address   | Name          | Access | Description                         |
-|-----------|---------------|--------|-------------------------------------|
-| `0x00`    | `LOAD`        | W      | Set countdown value                 |
-| `0x04`    | `VALUE`       | R      | Current countdown value             |
-| `0x08`    | `CONTROL`     | RW     | Start, mode config, clear interrupt |
-| `0x0C`    | `STATUS`      | R      | IRQ pending, done flag              |
+The restart comes from the rising edge of `sync_i` (in sync mode) or from software. It sets every running channel and the prescaler in the same clock.
 
----
+| Clock after `sync_i` rises | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| | first flip-flop | second flip-flop | restart | counters set, `sync_o` high |
 
-## Internal Modules
+## Fault: `pwm_fault_protection`
 
-- **Timer Core**: Decrements internal counter every clock cycle.
-- **Control Logic**: Handles start/restart logic and IRQ generation.
-- **APB Interface**: Implements APB3 slave protocol with `pready` and `prdata`.
+Two paths, one for speed and one for memory:
 
----
+- **Direct:** `fault_i` closes the output gates combinationally. It works with the clock stopped.
+- **Clocked:** the synchronised fault stops the channels and, with protection enabled, sets the latch. The first synchroniser flip-flop also holds the gates closed, so that a short fault does not
+  let an output back on before the clocked path takes over.
 
-## Modes
+The latch cannot be cleared while the fault lasts, and switching protection off does not clear it.
 
-- **Periodic Mode**: Automatically reloads the `LOAD` value on expiry.
-- **One-Shot Mode**: Stops counting after reaching zero and sets `irq`.
+## Interrupts: `pwm_irq_controller`
 
----
+One pending bit for each channel and one for faults. Setting wins over clearing in the same clock, so no event is lost. `irq_o` is a flip-flop, one clock behind the pending bits.
 
-## Notes
+## Verification
 
-- Reset (`rst_n`) clears the counter and control logic.
-- The IRQ signal is level-high and should be cleared via a CONTROL register write.
-
----
+`tb/run.sh` compares both outputs of every channel with a model on every clock, for random settings and three parameter sets, and checks throughout that no channel has both outputs on.
+`tb/mutants.py` plants faults in copies of the RTL and checks that the bench notices each one.

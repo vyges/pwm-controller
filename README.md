@@ -20,6 +20,7 @@ Up to eight independent PWM channels behind an APB port, for motor control, powe
 - `integration/` - example wrappers
 - `flow/` - Vivado and OpenLane starting points
 - `docs/PWM-Controller_design_spec.md` - ports, registers and behaviour
+- `docs/architecture.md` - how it is built inside
 
 ## Simulation (Verilator 5)
 ```sh
