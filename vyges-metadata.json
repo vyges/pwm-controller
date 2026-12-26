@@ -15,7 +15,7 @@
   ],
   "maturity": "stable",
   "created": "2025-08-15T00:00:00Z",
-  "updated": "2025-08-15T00:00:00Z",
+  "updated": "2026-12-26T08:02:52Z",
   "source": {
     "type": "git",
     "url": "https://github.com/vyges/pwm-controller",
@@ -118,7 +118,7 @@
       ]
     },
     {
-      "type": "pwm",
+      "type": "io",
       "direction": "output",
       "protocol": "PWM",
       "signals": [
@@ -126,14 +126,14 @@
           "name": "pwm_o",
           "direction": "output",
           "width": 8,
-          "type": "pwm",
+          "type": "data",
           "description": "PWM output signals"
         },
         {
           "name": "pwm_n_o",
           "direction": "output",
           "width": 8,
-          "type": "pwm",
+          "type": "data",
           "description": "Complementary PWM outputs"
         }
       ]
@@ -146,14 +146,14 @@
         {
           "name": "sync_i",
           "direction": "input",
-          "type": "sync",
+          "type": "control",
           "width": 1,
           "description": "External synchronization input"
         },
         {
           "name": "fault_i",
           "direction": "input",
-          "type": "fault",
+          "type": "control",
           "width": 1,
           "description": "External fault input"
         }
@@ -167,14 +167,14 @@
         {
           "name": "sync_o",
           "direction": "output",
-          "type": "sync",
+          "type": "control",
           "width": 1,
           "description": "Synchronization output"
         },
         {
           "name": "fault_o",
           "direction": "output",
-          "type": "fault",
+          "type": "control",
           "width": 1,
           "description": "Fault status output"
         },
@@ -259,8 +259,22 @@
   ],
   "categories": {
     "primary": "control",
-    "secondary": ["peripheral", "pwm", "motor-control"],
-    "tags": ["pwm", "motor-control", "power-management", "multi-channel", "precise-frequency", "chiplet-ready", "apb4", "pll", "dead-time", "fault-protection"]
+    "secondary": [
+      "peripheral",
+      "pwm",
+      "motor-control"
+    ],
+    "tags": [
+      "pwm",
+      "motor-control",
+      "power-management",
+      "multi-channel",
+      "precise-frequency",
+      "apb4",
+      "pll",
+      "dead-time",
+      "fault-protection"
+    ]
   },
   "community": {
     "issues": "https://github.com/vyges/pwm-controller/issues",
@@ -319,60 +333,20 @@
       ]
     }
   },
-  "asic": {
-    "flavor": "digital",
-    "pdks": [
-      "sky130B",
-      "gf180mcuC",
-      "tsmc28"
-    ],
-    "synthesis_tool": "openlane",
-    "clock_freq_mhz": 200,
-    "constraints": [
-      "constraints.sdc"
-    ],
-    "tools": [
-      "yosys",
-      "openroad",
-      "magic"
-    ],
-    "power_domains": {
-      "core": "1.2V",
-      "io": "1.8V/3.3V",
-      "pll": "1.2V"
-    }
-  },
   "fpga": {
-    "toolchain": "vivado",
-    "board": "arty-a7-35",
-    "cfu_playground_compatible": true,
-    "constraints": [
-      "constraints.xdc"
-    ],
-    "clock_freq_mhz": 150,
-    "resource_utilization": {
-      "lut": "<5000",
-      "ff": "<3000",
-      "dsp": "<10",
-      "bram": "<10"
-    }
+    "toolchain": [
+      "Vivado"
+    ]
   },
   "integration": {
     "examples": [
       {
         "target": "simulation",
-        "wrapper": "integration/pwm_wrapper.v",
-        "tb": "integration/pwm_tb.v"
+        "wrapper": "integration/pwm_wrapper.v"
       },
       {
         "target": "fpga",
-        "wrapper": "integration/fpga_wrapper.v",
-        "tb": "integration/fpga_tb.v"
-      },
-      {
-        "target": "chiplet",
-        "wrapper": "integration/chiplet_wrapper.v",
-        "tb": "integration/chiplet_tb.v"
+        "wrapper": "integration/fpga_wrapper.v"
       }
     ]
   },
@@ -405,75 +379,6 @@
     ],
     "blocking_issues": []
   },
-  "chiplet_ready": true,
-  "integration_level": "rtl",
-  "packaging_considerations": "2mm x 2mm die, 8x8 bump array, 130μm pitch",
-  "die_to_die_interfaces": [
-    "APB4",
-    "UCIe",
-    "BoW"
-  ],
-  "interposer_constraints": {
-    "technology": "silicon",
-    "routing_layers": 4,
-    "pitch": "130μm",
-    "die_spacing": "2mm"
-  },
-  "bump_constraints": {
-    "pitch": "130μm",
-    "size": "80μm",
-    "array": "8x8",
-    "power_bumps": 16,
-    "signal_bumps": 48
-  },
-  "thermal_constraints": {
-    "power_limit": "50mW",
-    "junction_temp": "125°C",
-    "thermal_resistance": "20°C/W",
-    "cooling": "passive"
-  },
-  "multi_die_testing": {
-    "test_access": [
-      "JTAG",
-      "scan_chain"
-    ],
-    "coverage": "95%",
-    "test_vectors": "comprehensive"
-  },
-  "signal_conformance": {
-    "protocol": "APB4",
-    "verification": "formal",
-    "test_suite": "comprehensive"
-  },
-  "power_domains": {
-    "core": {
-      "voltage": "1.2V",
-      "isolation": "level_shifter",
-      "retention": "flip_flop",
-      "current_limit": "50mA"
-    },
-    "io": {
-      "voltage": "1.8V/3.3V",
-      "isolation": "io_cell",
-      "retention": "none",
-      "current_limit": "100mA"
-    },
-    "pll": {
-      "voltage": "1.2V",
-      "isolation": "analog",
-      "retention": "none",
-      "current_limit": "10mA"
-    }
-  },
-  "lifecycle": {
-    "origin": "vyges",
-    "trusted_fabricator": "tsmc",
-    "certifications": [
-      "ISO9001",
-      "ISO14001"
-    ],
-    "supply_chain": "tracked"
-  },
   "meta": {
     "template": {
       "generator": "vyges-cli",
@@ -490,5 +395,20 @@
       ],
       "generated_with": "vyges-cli"
     }
+  },
+  "clock_domains": [
+    {
+      "name": "pclk_i",
+      "clock": "pclk_i",
+      "reset": "preset_n_i",
+      "reset_polarity": "active_low",
+      "reset_style": "asynchronous",
+      "primary": true
+    }
+  ],
+  "top_module": "pwm_controller",
+  "dependencies": [],
+  "toolRequirements": {
+    "simulation": "Verilator, through cocotb"
   }
 }
